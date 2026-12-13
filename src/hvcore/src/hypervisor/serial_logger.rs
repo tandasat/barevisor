@@ -14,6 +14,28 @@ pub(crate) fn init(level: log::LevelFilter) {
     log::set_max_level(level);
 }
 
+/// Logs a panic message. The message will be printed even if the serial mutex
+/// is already held.
+pub(crate) fn panic_log(info: &core::panic::PanicInfo<'_>) {
+    let Some(logger) = LOGGER.get() else {
+        return;
+    };
+
+    let _intr_guard = InterruptGuard::new();
+    let id = apic_id();
+
+    // Try to lock, otherwise write log directly without lock. This avoids
+    // deadlock when panicking while the serial mutex is already held.
+    if let Some(mut uart) = logger.port.try_lock() {
+        let _ = uart.write_fmt(format_args!("#{id}:ERROR: {info}\n"));
+    } else {
+        let mut uart = Uart {
+            port: SerialPort::Com1 as u16,
+        };
+        let _ = uart.write_fmt(format_args!("\n#{id}:ERROR: {info}\n"));
+    }
+}
+
 #[expect(dead_code)]
 #[derive(Copy, Clone)]
 #[repr(u16)]
